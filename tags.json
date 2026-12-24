@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "id": "saxz",
+  "kind": "instrument",
+  "style": "polysynth",
+  "family": "Synth",
+  "tags": [
+    "physical-modeling",
+    "waveguide",
+    "winds",
+    "mpe",
+    "lead",
+    "polyphonic",
+    "lo-fi",
+    "formant"
+  ],
+  "clap": [
+    "instrument",
+    "synthesizer",
+    "stereo"
+  ],
+  "vst3": "Instrument|Synth"
+}
