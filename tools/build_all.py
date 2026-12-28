@@ -59,7 +59,7 @@ def main():
     run(py, sdk / "tools/build.py", root, log="sdk.log")
     run(sim, dll, "test", "--wav", "build/test.wav", log="host.log")
     if report.exists():
-        run(report, dll, log="preset.log")
+        run(report, dll, "--changed", log="preset.log")
     else:
         print("Preset reporting checker unavailable. Run before release.")
     run(py, sdk / "tools/preview_ui.py", root, log="preview.log")

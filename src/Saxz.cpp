@@ -36,6 +36,7 @@ class Saxz : public mpc::Plugin {
     std::atomic<bool> clear{true};
     float sr = 44100.0f, wheel = 0;
     bool wheelMoved = false;
+    float lastL = 0, lastR = 0, tailL = 0, tailR = 0;                    // what was last heard, let down gently when a preset cuts it off
     static constexpr int kLive = 3 + kPearls;
     int shown[kLive] = {}, want[kLive] = {}, liveClock = 0, liveQuiet = 0, nextShown = 0, program_ = -1;
     mpc::dsp::MpeInput mpeIn;
@@ -47,7 +48,7 @@ class Saxz : public mpc::Plugin {
         i.vendor = "GreasyCratez";
         i.isInstrument = true;
         i.uniqueId = MPC_FOURCC('S', 'a', 'x', 'z');     // == "uid" in plugin.json
-        i.version = 1000;                               // 0.1.0 = X*10000 + Y*1000 + Z*10
+        i.version = 2000;                               // 0.2.0 = X*10000 + Y*1000 + Z*10
         i.numInputs = 0;
         i.numOutputs = 2;
         i.tailSamples = 441000;
@@ -239,7 +240,7 @@ class Saxz : public mpc::Plugin {
     void reset() override { clear.store(true, std::memory_order_release); }
 
     void process(mpc::ProcessContext& ctx) override {
-        if (ctx.numOutputs < 1) return;
+        if (ctx.numOutputs < 1 || ctx.numFrames < 1) return;
         float p[Count];
         for (int j = 0; j < Count; j++) {
             const float x = get(j);
@@ -249,7 +250,8 @@ class Saxz : public mpc::Plugin {
         if (clear.exchange(false, std::memory_order_acq_rel) || sr != rate) {
             sr = rate;
             band->ctl.sr = sr;
-            band->reset(sr); fx->reset(sr); mpeIn.reset();
+            band->reset(sr); fx->reset(sr); mpeIn.reset();               // forgets, does not wipe: cheaper than an ordinary block
+            tailL += lastL; tailR += lastR;
             wheel = 0; wheelMoved = false;
             liveQuiet = int(2 * sr); liveClock = 0;
             std::fill(shown, shown + kLive, 0); std::fill(want, want + kLive, 0);
@@ -281,6 +283,16 @@ class Saxz : public mpc::Plugin {
             done += n;
         }
         while (event < ctx.numMidiEvents) midi(ctx.midi[event++]);
+        if (tailL != 0 || tailR != 0) {
+            const float fall = 1.0f - 1.0f / (0.004f * sr);
+            for (int i = 0; i < ctx.numFrames; i++) {
+                ctx.outputs[0][i] = clampf(ctx.outputs[0][i] + tailL, -1.0f, 1.0f);
+                if (ctx.numOutputs > 1) ctx.outputs[1][i] = clampf(ctx.outputs[1][i] + tailR, -1.0f, 1.0f);
+                tailL *= fall; tailR *= fall;
+            }
+            if (std::fabs(tailL) + std::fabs(tailR) < 1e-5f) tailL = tailR = 0;
+        }
+        lastL = ctx.outputs[0][ctx.numFrames - 1]; lastR = ctx.numOutputs > 1 ? ctx.outputs[1][ctx.numFrames - 1] : lastL;
         show(ctx.numFrames);
     }
 

@@ -1,8 +1,13 @@
-// Plays the bare players over the pad and prints pitch error and level: tools/calibrate.py turns them into src/sx_cal.h.
+// Tunes and levels the pad in place: plays the bare players over the whole table, corrects it, and prints the new tables for
+// tools/calibrate.py to write into src/sx_cal.h.      cal [turns]      (0 turns: only measure)
+#define SX_CAL_CONST
 #include "../src/sx_engine.h"
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
+#include <thread>
+#include <atomic>
+#include <vector>
 using namespace sx;
 static double period(const std::vector<float>& x, int o, double P0) {       // samples in a cycle, near P0, by how well the wave repeats
     const int N = 8192; auto ac = [&](int l) { double s = 0; for (int i = 0; i < N; i++) s += double(x[o + i]) * x[o + i + l]; return s; };
@@ -13,22 +18,48 @@ static double period(const std::vector<float>& x, int o, double P0) {       // s
     for (int m = 2; T * m < 7000 && m <= 32; m *= 2) { int c = int(T * m + 0.5); double top = -1e30; int k = c; for (int j = c - 2; j <= c + 2; j++) { double q = ac(j); if (q > top) { top = q; k = j; } } T = fine(k) / m; }
     return T;
 }
-int main(int argc, char** argv) {
-    const double sr = argc > 1 ? std::atof(argv[1]) : 44100; const float breath = argc > 2 ? float(std::atof(argv[2])) : 0.7f;
-    const int steps = argc > 3 ? std::atoi(argv[3]) : 1;                    // finer grid for checking
+struct Got { double want, period, level; };
+static Got play(int r, int p, int o, float breath) {
+    const double sr = 44100, note = 28 + 6.0 * o, P = sr / (440 * std::pow(2, (note - 69) / 12));
     auto b = std::make_unique<Band>();
-    for (int r = 0; r <= 2 * steps; r++) for (int p = 0; p <= 4 * steps; p++) for (int o = 0; o <= 5 * steps; o++) {
-        b->ctl = Ctl(); b->ctl.sr = float(sr); b->reset(float(sr));
-        Ctl& c = b->ctl; c.pipe = p / (4.0f * steps); c.reed = r / (2.0f * steps); c.vib = 0; c.human = 0; c.wind = 0; c.leak = 0; c.clack = 0; c.dyn = 0; c.sus = 1; c.breath = breath; c.sizeKey = 0;
-        const double note = 28 + 12.0 * o / steps, P = sr / (440 * std::pow(2, (note - 69) / 12)); const int n0 = int(note + 0.001); c.tune = float((note - n0) * 100);
-        std::vector<float> x; float l[TICK], q[TICK];
-        b->noteOn(0, n0, 0.8f);
-        const int len = int(sr * 0.75) + 17000;
-        while (int(x.size()) < len) { b->render(l, q, TICK); for (float v : l) x.push_back(v); }
-        const int at = int(sr * 0.75); double s = 0, peak = 0; for (int i = 0; i < 16000; i++) { s += double(x[at + i]) * x[at + i]; peak = std::max(peak, double(std::fabs(x[at + i]))); }
-        s = std::sqrt(s / 16000); const double T = s > 1e-5 ? period(x, at, P) : 0;
-        double h1 = 0; { double re = 0, im = 0, w = 6.283185307179586 / (T > 0 ? T : P); for (int i = 0; i < 16000; i++) { re += x[at + i] * std::cos(w * i); im += x[at + i] * std::sin(w * i); } h1 = 2 * (re * re + im * im) / (16000.0 * 16000.0) / (s * s + 1e-20); }
-        int on = -1; for (int i = 0; i + 600 < at; i += 32) { double e = 0; const int w = std::max(400, int(P)); for (int k = 0; k < w; k++) e += double(x[i + k]) * x[i + k]; if (std::sqrt(e / w) > 0.6 * s) { on = int(i * 1000 / sr); break; } }
-        std::printf("%d %d %d %.1f %.4f %.4f %.2f %.3f %d %.4f\n", r, p, o, note, P, T, 20 * std::log10(s + 1e-9), h1, on, peak);
+    b->ctl.sr = float(sr); b->reset(float(sr));
+    Ctl& c = b->ctl; c.pipe = p / float(kCalP - 1); c.reed = r / float(kCalR - 1); c.vib = c.human = c.wind = c.leak = c.clack = c.dyn = c.sizeKey = 0; c.sus = 1; c.breath = breath;
+    std::vector<float> x; float l[TICK], q[TICK];
+    b->noteOn(0, int(note + 0.001), 0.8f);
+    const int at = int(sr * 0.75), len = at + 17000;
+    while (int(x.size()) < len) { b->render(l, q, TICK); for (float v : l) x.push_back(v); }
+    double s = 0; for (int i = 0; i < 16000; i++) s += double(x[at + i]) * x[at + i];
+    s = std::sqrt(s / 16000);
+    return { P, s > 1e-5 ? period(x, at, P) : 0, 20 * std::log10(s + 1e-9) };
+}
+int main(int argc, char** argv) {
+    const int turns = argc > 1 ? std::atoi(argv[1]) : 6;
+    struct Pass { const char* name; float breath; float (*t)[kCalP][kCalN]; } passes[] = {{"70 %", 0.7f, calOffset}, {"30 %", 0.3f, calSoft}, {"100 %", 1.0f, calFirm}};
+    const int threads = std::max(1, std::min(8, int(std::thread::hardware_concurrency()) - 2));
+    for (auto& ps : passes) { static float bestAt[kCalR][kCalP][kCalN]; static double best[kCalR][kCalP][kCalN]; for (auto& a : best) for (auto& b : a) for (double& x : b) x = 1e9;
+    for (int turn = 0; turn <= turns; turn++) {
+        static Got g[kCalR][kCalP][kCalN];
+        std::atomic<int> next{0}; std::vector<std::thread> pool;
+        for (int k = 0; k < threads; k++) pool.emplace_back([&] { for (int i; (i = next++) < kCalR * kCalP * kCalN;) g[i / kCalN / kCalP][i / kCalN % kCalP][i % kCalN] = play(i / kCalN / kCalP, i / kCalN % kCalP, i % kCalN, ps.breath); });
+        for (auto& t : pool) t.join();
+        double worst = 0, sum = 0; int n = 0, silent = 0, wild = 0;
+        for (int r = 0; r < kCalR; r++) for (int p = 0; p < kCalP; p++) for (int o = 0; o < kCalN; o++) {
+            const Got& q = g[r][p][o];
+            if (q.period <= 0) { silent++; continue; }
+            const double c = 1200 * std::log2(q.want / q.period);
+            worst = std::max(worst, std::fabs(c)); sum += std::fabs(c); n++;
+            if (std::fabs(c) >= 90) wild++;
+            if (std::fabs(c) < best[r][p][o]) { best[r][p][o] = std::fabs(c); bestAt[r][p][o] = ps.t[r][p][o]; }
+            if (turn == turns) { if (turns) ps.t[r][p][o] = bestAt[r][p][o]; continue; }      // a spot that jumps between two states keeps its best
+            //                                                  // the last turn only looks
+            if (std::fabs(c) < 90) ps.t[r][p][o] = clampf(float(ps.t[r][p][o] + 0.8 * (q.period - q.want)), -6, 6);
+            if (ps.t == calOffset) calLevel[r][p][o] = clampf(float(calLevel[r][p][o] + 0.9 * (-15.0 - q.level)), -9, 9);
+        }
+        std::fprintf(stderr, "breath %s, turn %d: worst %.1f cents, average %.2f, silent %d, wild %d\n", ps.name, turn, worst, sum / std::max(1, n), silent, wild);
+    }}
+    for (auto& [name, t] : std::vector<std::pair<const char*, float (*)[kCalP][kCalN]>>{{"calOffset", calOffset}, {"calLevel", calLevel}, {"calSoft", calSoft}, {"calFirm", calFirm}}) {
+        std::printf("%s", name);
+        for (int r = 0; r < kCalR; r++) for (int p = 0; p < kCalP; p++) for (int o = 0; o < kCalN; o++) std::printf(" %.3f", t[r][p][o]);
+        std::printf("\n");
     }
 }

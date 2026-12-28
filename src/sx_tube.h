@@ -25,6 +25,7 @@ struct TubeSet {                    // worked out every TICK samples
     float air = 0;                  // noise in the breath
     float crook = 0;                // 0..1: the registers disagree
     float mic = 0.6f;               // 0 inside the mouthpiece .. 1 out of the bell
+    float fill = 0;                 // how much of the reed's own air is heard: it has the overtones the cut takes out of the pipe
 };
 
 struct Tube {
@@ -38,7 +39,12 @@ struct Tube {
     float sz = 0, cz = 0;           // Crooked: an all-pass in the long part
     float flow = 0;                 // for the picture and the air noise
 
-    void clear() { std::memset(a, 0, sizeof a); std::memset(b, 0, sizeof b); w = 0; lpz = x = v = prev = hp = hx = nz = flow = cz = sz = 0; gam = 0; pulseLeft = 0; }
+    // A new note needs silence only as far back as the pipe can ever read (24 Hz), not the whole buffer
+    void clear(float sr)
+    {
+        const int span = (int)(sr / 24.0f) + 64, na = std::min(NA - 1, span), nb = std::min(NB - 1, span);
+        a[0] = b[0] = 0; std::memset(a + NA - na, 0, sizeof(float) * (size_t)na); std::memset(b + NB - nb, 0, sizeof(float) * (size_t)nb); w = 0; lpz = x = v = prev = hp = hx = nz = flow = cz = sz = 0; gam = 0; pulseLeft = 0;
+    }
     void jump(const TubeSet& s) { split(s, dA, dB); gam = s.gamma; zet = s.zeta; lpc = s.lp; }
     // the tongue leaves the reed: one push as long as the reed stays shut in a cycle, so the note starts in its lowest register
     void tongue(const TubeSet& s, float amount) { pulse = amount; pulseLeft = std::max(2, (int)(s.cut * s.period)); }
@@ -86,7 +92,7 @@ struct Tube {
             b[w & (NB - 1)] = ra + u;
             // out of the bell comes what the far end does not give back
             const float bell = ea - lpz + 0.12f * ea;
-            const float m = s.mic * bell * 1.6f + (1 - s.mic) * p;
+            const float m = s.mic * bell * 1.6f + (1 - s.mic) * p + s.fill * u;
             hx += 0.004f * (m - hx);
             out[i] = m - hx;
         }

@@ -9,7 +9,7 @@ sdk = root.parents[1]
 sys.path.insert(0, str(sdk / "tools"))
 from build import find_zig  # noqa: E402
 
-out = root / "build" / ("cal.exe" if os.name == "nt" else "probe")
+out = root / "build" / ("cal.exe" if os.name == "nt" else "cal")
 out.parent.mkdir(exist_ok=True)
 sys.exit(subprocess.run(find_zig() + ["c++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-I" + str(sdk / "framework"),
                                       "-o", str(out), str(root / "tests/cal.cpp")] + sys.argv[1:]).returncode)

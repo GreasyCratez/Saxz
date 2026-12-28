@@ -1,8 +1,8 @@
-# GreasyCratez Saxz 0.1.0
+# GreasyCratez Saxz 0.2.0
 
 ![Saxz](docs/screenshots/saxz.png)
 
-Standalone instrument • own skin • MPE • version 0.1.0, 23 December 2026
+Standalone instrument • own skin • MPE • version 0.2.0, 28 December 2026
 
 A saxophone for Akai MPC standalones that is also a clarinet, an oboe, a duduk and everything between them.
 
@@ -22,8 +22,8 @@ and nine pearl keys light with a (simplified) sax fingering of the note you play
 
 ## Status (honest)
 
-- **Tested on an MPC Key 61 (MPC OS 3.11.0.12).** The figures below were measured on a PC on 2026-12-23.
-- **Checks that pass**: engine probe (225 of 225 test notes speak, 16 ms on average and 70 ms at worst; pitch 2.3 cents off on average and 22 at worst, the
+- **Tested on an MPC Key 61 (MPC OS 3.11.0.12).** The figures below were measured on a PC on 2026-12-28.
+- **Checks that pass**: engine probe (225 of 225 test notes speak, 9 ms on average and 70 ms at worst; pitch 2.4 cents off on average and 22 at worst, the
   worst ones high and part way along the pad; the pad's loudness even within about 1.5 dB; every sound knob changes the sound; MPE bend, press and slide;
   release and pedal; a random stress run), the same probe under address and undefined-behaviour sanitizers, SDK validator 0 errors / 0 warnings, host simulator
   29 passed / 0 warnings / 0 failures, preset report, logo check, native + arm32 + arm64 builds, all pages looked at in previews.
@@ -31,7 +31,7 @@ and nine pearl keys light with a (simplified) sax fingering of the note you play
   judgement, not against recordings. A real sax player will hear differences.
 - The 50 programs were written from how the engine works and **levelled by measurement.** Expect some to want
   tuning to taste. `python tools/build_all.py --wav` writes one WAV per program to `build/demo/`.
-- CPU on the PC: one key about 0.9 % of one core, four keys 1.8 %, eight players and every effect 4.6 %. The MPC is several times slower and no
+- CPU on the PC: one key about 0.9 % of one core, four keys 1.8 %, eight players and every effect 5.0 %. The MPC is several times slower and no
   hardware figure is claimed. If the meter climbs, turn **Players** down first: each player is another whole pipe.
 
 ## Pages
@@ -82,6 +82,12 @@ All DSP is our own; no code, tables or samples from anyone else.
 
 ## Changes
 
+- **0.2.0** (2026-12-28):
+  - Flipping quickly through presets no longer loads the audio thread or floods the MPC with knob updates. This is the likely cause of the freeze
+    in [issue 1](https://github.com/GreasyCratez/Saxz/issues/1) (MPC Live II); it was not reproduced on an MPC. A preset change no longer clicks.
+  - The sound of the pipe and reed is reworked: the holes in the overtones that followed each note are mostly filled, soft notes are darker and loud ones
+    brighter, a note opens after it starts, the reed trembles a little (Human), the tongue lets out a puff of air, slurs breathe. Soft high notes were up
+    to 50 cents out of tune in places and now are not. Presets keep their settings and were levelled again, so **songs made with 0.1.0 sound different**.
 - **0.1.0** (2026-12-23): first public release.
 
 ## Contact

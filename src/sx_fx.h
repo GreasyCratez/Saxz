@@ -55,14 +55,15 @@ struct Fx {
     float tPhase = 0, tg[2] = { 1, 1 }, tLow[2] = {};
     // echo
     static constexpr int EL = 131072;
-    std::vector<float> eb[2]; int ew = 0; float eTime = 0, eLp[2] = {}, eHp[2] = {}, ePhase = 0;
+    std::vector<float> eb[2]; int ew = 0, eWet = 0;                     // eWet: samples written since the echo was last emptied
+    float eTime = 0, eLp[2] = {}, eHp[2] = {}, ePhase = 0;
     // lo-fi
     float lb[2][CL] = {}; int lw = 0; float wowP = 0, wowP2 = 0, flP = 0, warpP = 0, drift = 0, lDel = 40, holdAcc = 1, held[2] = {}, aa[2] = {};
     Biquad lHp[2], lLp[2], dustBp[2]; float lSeen[3] = { -1, -1, -1 }, drop = 0, dropTo = 0, dropLp[2] = {}, humP = 0, hissZ[2] = {}, play = 0, pumpE = 0, lOn = 0;
     int dropClock = 0;
     Reverb room; float airZ[2] = {};
     float vol = 0, level = 0;
-    long idle = 1 << 30;
+    int idle = 1 << 28;
 
     void reset(float sr)
     {
@@ -72,14 +73,15 @@ struct Fx {
             gLo[i] = gHi[i] = bassZ[i] = trebZ[i] = wz1[i] = wz2[i] = pLast[i] = cHp[i] = cLp[i] = tLow[i] = eLp[i] = eHp[i] = 0;
             held[i] = aa[i] = dropLp[i] = hissZ[i] = airZ[i] = 0; tg[i] = 1;
             for (Biquad* b : { &spHp[i], &spA[i], &spB[i], &spLp[i], &lHp[i], &lLp[i], &dustBp[i] }) b->clear();
-            if (eb[i].empty()) eb[i].assign(EL, 0.0f); else std::fill(eb[i].begin(), eb[i].end(), 0.0f);
+            if (eb[i].empty()) eb[i].assign(EL, 0.0f);            // the first time only, in the constructor: later it is forgotten, not wiped
         }
         std::memset(pz, 0, sizeof pz); std::memset(ch, 0, sizeof ch); std::memset(tk1, 0, sizeof tk1); std::memset(tk2, 0, sizeof tk2); std::memset(lb, 0, sizeof lb);
+        eWet = 0;
         env = wEnv = tkEnv = tkPhase = tkMix = drop = dropTo = play = pumpE = lOn = vol = level = 0; comp = 1; wCut = 0.1f; wMix = dOn = 0; dIn = dOut = 1; asleep = true;
         spType = -1; lSeen[0] = lSeen[1] = lSeen[2] = -1; cSeen = -1; eTime = 0;
         room.setup(sr);
         dustBp[0].peak(2600, 0.8f, 9, sr); dustBp[1].peak(3400, 0.8f, 9, sr);
-        idle = 1 << 30;
+        idle = 1 << 28;
     }
 
     // ---- speakers: high-pass, two bumps, low-pass -----------------------------------------------------------------------
@@ -356,10 +358,12 @@ struct Fx {
         {
             eTime += glide * (want - eTime);
             ew = (ew + 1) & (EL - 1);
+            if (eWet < EL) ++eWet;
             float d[2];
             for (int m = 0; m < 2; ++m)
             {
-                const float v = hermite(eb[m].data(), EL - 1, ew, eTime + 2 + (m ? wob : -wob) + 0.0011f * sr + 1);
+                const float at = eTime + 2 + (m ? wob : -wob) + 0.0011f * sr + 1;
+                const float v = at + 3 > (float)eWet && eWet < EL ? 0.0f : hermite(eb[m].data(), EL - 1, ew, at);
                 eLp[m] += lp * (v - eLp[m]); eHp[m] += hp * (eLp[m] - eHp[m]);
                 d[m] = eLp[m] - eHp[m];
             }
@@ -454,12 +458,12 @@ struct Fx {
         const float sr = c.sr;
         float in = 0;
         for (int i = 0; i < n; ++i) in = std::max(in, std::max(std::fabs(L[i]), std::fabs(R[i])));
-        if (idle > (long)(6 * sr))                               // still asleep: the note that wakes it, even in the first block, starts at its full level
+        if (idle > (int)(6 * sr))                               // still asleep: the note that wakes it, even in the first block, starts at its full level
         {
             asleep = true; vol = c.volume; env = 0; comp = c.squeeze > 0.003f ? squeezeUp(c.squeeze) : 1.0f;
         }
-        if (playing || in > 1e-6f || level > 2e-6f) idle = 0; else idle += n;
-        if (idle > (long)(6 * sr))                               // asleep: only the tremolo's clock keeps turning
+        if (playing || in > 1e-6f || level > 2e-6f) idle = 0; else if (idle < 1 << 28) idle += n;     // it stops counting: hours of silence must not wrap it round
+        if (idle > (int)(6 * sr))                               // asleep: only the tremolo's clock keeps turning
         {
             tPhase += c.tHz * (float)n / sr; tPhase -= std::floor(tPhase);
             std::memset(L, 0, sizeof(float) * (size_t)n); std::memset(R, 0, sizeof(float) * (size_t)n);

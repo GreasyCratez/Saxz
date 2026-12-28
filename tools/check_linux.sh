@@ -20,10 +20,15 @@ ZIGARG=(); [ -x "$ZIG" ] && ZIGARG=(--zig "$ZIG")
 echo "== engine probe (tests/probe.cpp, ASan/UBSan: see tests/probe.cpp)"
 mkdir -p build/linux
 g++ -std=c++17 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -Wall -Wextra -Wshadow -Werror \
-    -I"$SDK/framework" -Isrc tests/probe.cpp -o build/linux/probe_asan
+    -I"$SDK/framework" -Isrc tests/probe.cpp -o build/linux/probe_asan &
+probe=$!
+g++ -std=c++17 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -w -I"$SDK/framework" -Isrc tests/flip.cpp -lpthread -o build/linux/flip_asan
+wait "$probe"
+./build/linux/flip_asan 8 > build/linux/asan_flip.log 2>&1 & flip=$!
 pids=(); parts=(tuning harmonics speaks levels slurs mpe ends clicks drives lean parts stress bank0 bank1 bank2 bank3 bank4 bank5)
 for p in "${parts[@]}"; do ./build/linux/probe_asan "$p" > "build/linux/asan_$p.log" 2>&1 & pids+=($!); done
 bad=0; for k in "${!pids[@]}"; do wait "${pids[$k]}" || { echo "FAIL ${parts[$k]}"; tail -20 "build/linux/asan_${parts[$k]}.log"; bad=1; }; done
+wait "$flip" || { echo "FAIL flip"; tail -20 build/linux/asan_flip.log; bad=1; }
 [ "$bad" = 0 ] || exit 1
 echo "ok"
 

@@ -60,10 +60,10 @@ struct Player {
         note = n; ch = channel; who = player; stamp = st; vel = velocity;
         target = (float)n;
         down = true; held = false; on = true;
-        if (tie && !fresh) { attack = env < 0.3f ? 0 : 1; drop = 0; glideFrom = c.glide > 0 ? pitch : -1; return; }     // slurred: only the fingers move
+        if (tie && !fresh) { attack = env < 0.3f ? 0 : 1; drop = 0; slur = 1; glideFrom = c.glide > 0 ? pitch : -1; return; }     // slurred: only the fingers move
         if (fresh)
         {
-            tube.clear(); env = 0; lz = lz2 = nz = nz2 = 0; energy = 0; gain = gl = gr = 0; snap = true; slapE = 0;
+            tube.clear(c.sr); env = 0; bloom = 0; slur = 0; jp = ja = 0; lz = lz2 = nz = nz2 = 0; energy = 0; gain = gl = gr = 0; snap = true; slapE = 0;
             pitch = target; vPhase = rng.uni(); gPhase = rng.uni(); fPhase = rng.uni(); tPhase = 0.25f; drift = gust = 0; driftClock = 0;
             press = t.press; slide = t.slide; bend = t.bend;
         }
@@ -102,6 +102,12 @@ struct Player {
         if ((driftClock -= n) <= 0) { driftTo = rng.bi(); gustTo = rng.bi(); driftClock = (int)(c.sr * (0.06f + 0.16f * rng.uni())); }
         drift += (driftTo - drift) * std::min(1.0f, dt * 7); gust += (gustTo - gust) * std::min(1.0f, dt * 9);
 
+        // no two cycles are alike: the reed trembles a little, in pitch and in loudness
+        const float jk = std::min(1.0f, dt * 2 * kPi * 22.0f), js = std::sqrt((2 - jk) / jk);            // js keeps the size the same for any tick
+        jp += jk * (rng.bi() - jp); ja += jk * (rng.bi() - ja);
+        const float trembleP = jp * js * c.human * 0.14f, trembleA = 1 + ja * js * c.human * 0.16f;
+        slur *= std::exp(-dt / 0.011f);
+
         // breath envelope
         const float goal = attack == 2 ? 0.0f : attack == 0 ? 1.0f : clampf(c.sus + c.swell * sat((age - 0.15f) * 0.45f), 0.02f, 1.25f);
         const float secs = attack == 2 ? c.rel : attack == 0 ? c.atk : c.swell != 0 ? 0.25f + 0.3f * c.dec : c.dec;
@@ -126,7 +132,8 @@ struct Player {
         scoop *= std::exp(-dt / 0.055f);
         if (attack == 2 && c.fall != 0) drop += (c.fall * 9.0f - drop) * (1 - std::exp(-dt * 1.6f / std::max(0.05f, c.rel)));
         const float lipNow = clampf(c.lip + c.slideLip * slide + 0.25f * vo * (c.vstyle != 1 ? 1.0f : 0.0f), -1.2f, 1.2f);
-        const float semis = pitch + (float)c.trans + c.tune * 0.01f + det * 0.01f + bend + scoop * 2.2f + drop + vPitch + lipNow * 0.10f - 0.12f * c.subtone + c.human * 0.10f * drift;
+        const float semis = pitch + (float)c.trans + c.tune * 0.01f + det * 0.01f + bend + scoop * 2.2f + drop + vPitch + lipNow * 0.10f - 0.12f * c.subtone + c.human * 0.10f * drift + trembleP
+                          - 0.30f * c.human * std::exp(-age / 0.028f);                      // the lip finds the note: it starts a few cents low
         hz = clampf(440.0f * std::exp2((semis - 69.0f) / 12.0f), 24.0f, 0.12f * c.sr);
 
         // how hard it blows now
@@ -153,13 +160,17 @@ struct Player {
         float to = std::max((attack == 2 ? env * env : e2) * loud, slapE) * cal * (1 - 0.75f * fl) * (1 + 0.5f * vAir) * (1 - 0.22f * c.subtone);
         if (c.noteTrem > 0) { tPhase += dt * c.tremHz; tPhase -= std::floor(tPhase); const float o = sinT(tPhase); to *= 1 - c.noteTrem * 0.92f * (0.5f + 0.5f * lerp(o, shape(o * 5), c.tremShape)); }
         const float pn = clampf(pan + c.spread * (target - 62) / 30.0f, -1.0f, 1.0f);
+        to *= trembleA * (1 - 0.30f * slur);                          // between two slurred notes the fingers let a little air go
         gain = to; gl = std::sqrt(0.5f * (1 - pn) + 1e-6f) * 1.41421f; gr = std::sqrt(0.5f * (1 + pn) + 1e-6f) * 1.41421f;
-        // the colour that follows the breath
-        const float open = 2100.0f * std::exp2(clampf(14.0f * c.shine * (std::max(level, std::min(0.75f, slapE)) - 0.60f), -2.6f, 2.4f) + 1.3f * lipNow - 2.0f * c.subtone + 1.2f * (c.bright - 0.5f) + 0.9f * reedNow * pipeNow) + 1.3f * hz;
+        // the colour that follows the breath. It opens after the note has started, not with it, and moves with the vibrato
+        const float full = std::max(level * (1 + 0.5f * vAir), std::min(0.75f, slapE));
+        bloom += (std::min(1.0f, env * 1.02f) - bloom) * std::min(1.0f, dt / (0.012f + 0.07f * (1 - 0.6f * level)));
+        const float open = 2100.0f * std::exp2(clampf(32.0f * c.shine * (full - 0.57f), -3.6f, 2.6f) - 4.0f * c.shine * (1 - bloom) - 0.8f * slur + 1.3f * lipNow - 2.0f * c.subtone + 1.2f * (c.bright - 0.5f) + 0.9f * reedNow * pipeNow) + 1.3f * hz;
         lpk = onePole(open, c.sr);
-        airGain = c.wind * c.wind * 0.55f + 0.05f * c.subtone;
+        airGain = (c.wind * c.wind * 0.55f + 0.05f * c.subtone) * (1 + 0.6f * slur) + 0.10f * std::sqrt(c.wind) * c.tongue * std::exp(-age / 0.016f);      // and a puff as the tongue lets go
         leakGain = c.leak * c.leak * 0.10f;
     }
+    float bloom = 0, slur = 0, jp = 0, ja = 0;
     float humInc = 0, growlNow = 0, airGain = 0, leakGain = 0;
 
     // pad + lip + breath -> the tube's own numbers
@@ -190,12 +201,14 @@ struct Player {
         const float fc = std::exp2(2.6f * (c.bright - 0.5f) + 0.5f * lipNow - 0.9f * c.subtone + 0.35f * R) * 3000.0f + 3.0f * hz;
         set.lp = onePole(std::min(fc, 0.42f * sr), sr);
         set.loss = lerp(0.86f, 0.985f, c.ring);
-        set.air = 0.55f * c.wind + 0.35f * c.subtone;
+        set.air = (0.55f * c.wind + 0.35f * c.subtone) * lerp(1.0f, 0.42f, P);      // the reed's own air is heard directly in a flared pipe (fill), so it needs less hiss
         set.mic = c.mic;
+        set.fill = 2.0f * P;                                          // a straight pipe has no holes to fill, only the missing even ones it should miss
         set.cut = cut;
         set.crook = c.crook;
         const float raw = sr / hz;
-        set.period = raw - (offsetAt(P, R, hz) * sr / 44100.0f) - reedLag(set) - 1.9f * (0.7f - std::min(1.1f, blow)) * (1 - 0.5f * R) * std::pow(1 - sat(4 * P), 1.3f) * sr / 44100.0f;      // softly blown it would sag
+        const float soft = clampf((0.7f - blow) * 2.5f, 0.0f, 1.0f), firm = clampf((blow - 0.7f) / 0.3f, 0.0f, 1.0f);      // the table was made at 70 %; softer and harder pull a little
+        set.period = raw - ((offsetAt(P, R, hz) + soft * softAt(P, R, hz) + firm * firmAt(P, R, hz)) * sr / 44100.0f) - reedLag(set) - 1.9f * (0.7f - std::min(1.1f, blow)) * (1 - 0.5f * R) * std::pow(1 - sat(4 * P), 1.3f) * sr / 44100.0f;      // softly blown it would sag
     }
     // the reed answers a little late, and that would make the note flat
     static float reedLag(const TubeSet& s) { return s.zeta * (0.9f + 0.85f * s.reedQ / s.reedW); }
@@ -347,7 +360,8 @@ struct Band {
 
     void reset(float)
     {
-        for (auto& p : player) { p.kill(); p.tube.clear(); }
+        for (auto& p : player) { p.kill(); }                              // a note clears its own pipe when it starts
+       
         horn.clear(); clack.clear();
         for (auto& t : touch) t = Touch{};
         std::memset(pedal, 0, sizeof pedal);

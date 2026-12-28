@@ -146,7 +146,7 @@ struct Valve {
 struct Reverb {                                   // eight delay lines in a ring, two short smears in front
     static constexpr int N = 8, LEN = 32768, MASK = LEN - 1, PRE = 32768;
     std::vector<float> buf, ap, pre;
-    int len[N] = {}, apLen[2] = {}, w = 0;
+    int len[N] = {}, apLen[2] = {}, w = 0, wet = 0;                    // wet: samples written since the room was last emptied
     float lp[N] = {}, g[N] = {}, rt = -1.0f, sr = 44100.0f;
     float mx[2] = { 1, 1 }, my[2] = {}, mc[2] = { 1, 1 }, ms[2] = {}, swing = 11;      // two slow turns, for the drift
     Reverb() : buf((size_t)N * LEN, 0.0f), ap(2 * 4096, 0.0f), pre(PRE, 0.0f) {}
@@ -156,7 +156,9 @@ struct Reverb {                                   // eight delay lines in a ring
         sr = rate;
         for (int i = 0; i < N; ++i) len[i] = std::min(LEN - 2, (int)((float)prime[i] * rate / 44100.0f));
         apLen[0] = std::min(4000, (int)(142.0f * rate / 44100.0f)); apLen[1] = std::min(4000, (int)(379.0f * rate / 44100.0f));
-        std::fill(buf.begin(), buf.end(), 0.0f); std::fill(ap.begin(), ap.end(), 0.0f); std::fill(pre.begin(), pre.end(), 0.0f);
+        // Nothing is wiped here: 1.2 MB in one block is a missed deadline on an MPC, and a preset pick comes this way. run() reads
+        // anything older than `wet` as silence instead, until every line has been written once.
+        wet = 0;
         std::memset(lp, 0, sizeof lp);
         rt = -1.0f; w = 0; swing = 0.00045f * rate;
         for (int q = 0; q < 2; ++q) { const float a = 2.0f * kPi * (q ? 0.37f : 0.61f) / rate; mx[q] = 1; my[q] = 0; mc[q] = std::cos(a); ms[q] = std::sin(a); }
@@ -170,11 +172,12 @@ struct Reverb {                                   // eight delay lines in a ring
     void run(float in, int late, float damp, float& l, float& r)
     {
         pre[(size_t)(w & (PRE - 1))] = in;
-        in = pre[(size_t)((w - late) & (PRE - 1))];
+        const bool young = wet < LEN;
+        in = young && late > wet ? 0.0f : pre[(size_t)((w - late) & (PRE - 1))];
         for (int q = 0; q < 2; ++q)
         {
             float* a = ap.data() + q * 4096;
-            const float d = a[(w - apLen[q]) & 4095], v = in - 0.6f * d;
+            const float d = young && apLen[q] > wet ? 0.0f : a[(w - apLen[q]) & 4095], v = in - 0.6f * d;
             a[w & 4095] = v;
             in = d + 0.6f * v;
         }
@@ -192,7 +195,8 @@ struct Reverb {                                   // eight delay lines in a ring
             const float at = swing * (1.0f + drift[i]);
             const int a = (int)at;
             const float f = at - (float)a, *b = buf.data() + (size_t)i * LEN;
-            const float x0 = b[(w - len[i] + a + 1) & MASK], x = x0 + f * (b[(w - len[i] + a + 2) & MASK] - x0);
+            const int back = len[i] - a - 1;                                  // samples ago; the next one is a sample younger
+            const float x0 = young && back > wet ? 0.0f : b[(w - back) & MASK], x1 = young && back - 1 > wet ? 0.0f : b[(w - back + 1) & MASK], x = x0 + f * (x1 - x0);
             lp[i] += damp * (x - lp[i]);
             o[i] = lp[i];
             sum += o[i];
@@ -200,7 +204,8 @@ struct Reverb {                                   // eight delay lines in a ring
         sum *= 2.0f / N;
         for (int i = 0; i < N; ++i)
             buf[(size_t)i * LEN + (size_t)(w & MASK)] = ((i & 1) ? -in : in) + g[i] * (o[(i + 1) & 7] - sum);
-        w++;
+        w = (w + 1) & 0x3FFFFFFF;
+        if (young) ++wet;
         // each side hears its own four lines and, a little softer and in other signs, the other side's: with four lines alone a
         // held note can miss one side's comb and lean by 10 dB (from our own Mixtapez)
         const float a0 = o[0] - o[2] + o[4] - o[6], b0 = o[1] - o[3] + o[5] - o[7], a1 = o[1] + o[3] - o[5] - o[7], b1 = o[0] + o[2] - o[4] - o[6];
