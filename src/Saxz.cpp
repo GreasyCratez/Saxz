@@ -48,7 +48,7 @@ class Saxz : public mpc::Plugin {
         i.vendor = "GreasyCratez";
         i.isInstrument = true;
         i.uniqueId = MPC_FOURCC('S', 'a', 'x', 'z');     // == "uid" in plugin.json
-        i.version = 2000;                               // 0.2.0 = X*10000 + Y*1000 + Z*10
+        i.version = 3000;                               // 0.3.0 = X*10000 + Y*1000 + Z*10
         i.numInputs = 0;
         i.numOutputs = 2;
         i.tailSamples = 441000;

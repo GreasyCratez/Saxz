@@ -1,4 +1,4 @@
-# GreasyCratez Saxz 0.2.0
+# GreasyCratez Saxz 0.3.0
 
 ![Saxz](docs/screenshots/saxz.png)
 
@@ -27,8 +27,9 @@ and nine pearl keys light with a (simplified) sax fingering of the note you play
   worst ones high and part way along the pad; the pad's loudness even within about 1.5 dB; every sound knob changes the sound; MPE bend, press and slide;
   release and pedal; a random stress run), the same probe under address and undefined-behaviour sanitizers, SDK validator 0 errors / 0 warnings, host simulator
   29 passed / 0 warnings / 0 failures, preset report, logo check, native + arm32 + arm64 builds, all pages looked at in previews.
-- **The model is simplified.** Its behaviour follows published work on reed instruments, but the horn voicings and the attack were tuned by measurement and
-  judgement, not against recordings. A real sax player will hear differences.
+- **The model is simplified.** Its behaviour follows published work on reed instruments. The sax corner's body and attack were matched by measurement to the
+  alto and tenor recordings of [MTG.SoloSax](https://github.com/sfzinstruments/MTG.SoloSax) (Music Technology Group, CC BY 4.0; no samples are in the plugin). The other
+  corners were tuned by measurement and judgement, not against recordings. A real sax player will hear differences.
 - The 50 programs were written from how the engine works and **levelled by measurement.** Expect some to want
   tuning to taste. `python tools/build_all.py --wav` writes one WAV per program to `build/demo/`.
 - CPU on the PC: one key about 0.9 % of one core, four keys 1.8 %, eight players and every effect 5.0 %. The MPC is several times slower and no
@@ -82,6 +83,9 @@ All DSP is our own; no code, tables or samples from anyone else.
 
 ## Changes
 
+- **0.3.0** (2026-12-28):
+  - The saxophone corner of the pad is voiced against recordings of alto and tenor saxes: the body's three resonances are fitted to them, the note
+    takes about 50 ms to speak instead of 13 to 27, and there is less breath hiss. Sax presets sound different. Measured on a PC; tested on an MPC Key 61.
 - **0.2.0** (2026-12-28):
   - Flipping quickly through presets no longer loads the audio thread or floods the MPC with knob updates. This is the likely cause of the freeze
     in [issue 1](https://github.com/GreasyCratez/Saxz/issues/1) (MPC Live II); it was not reproduced on an MPC. A preset change no longer clicks.

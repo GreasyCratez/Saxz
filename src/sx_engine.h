@@ -110,7 +110,8 @@ struct Player {
 
         // breath envelope
         const float goal = attack == 2 ? 0.0f : attack == 0 ? 1.0f : clampf(c.sus + c.swell * sat((age - 0.15f) * 0.45f), 0.02f, 1.25f);
-        const float secs = attack == 2 ? c.rel : attack == 0 ? c.atk : c.swell != 0 ? 0.25f + 0.3f * c.dec : c.dec;
+        const float sax = pipeNow * (1 - reedNow);                       // recorded saxes take some 50 ms to speak
+        const float secs = attack == 2 ? c.rel : attack == 0 ? c.atk + 0.05f * sax * std::min(1.0f, c.atk / 0.014f) : c.swell != 0 ? 0.25f + 0.3f * c.dec : c.dec;
         if (attack == 0) { env += dt / std::max(0.0015f, secs) * 1.05f; if (env >= 1) { env = 1; attack = 1; } }
         else env += (goal - env) * (1 - std::exp(-dt * (attack == 2 ? 3.2f : 2.2f) / std::max(0.002f, secs)));
 
@@ -167,7 +168,8 @@ struct Player {
         bloom += (std::min(1.0f, env * 1.02f) - bloom) * std::min(1.0f, dt / (0.012f + 0.07f * (1 - 0.6f * level)));
         const float open = 2100.0f * std::exp2(clampf(32.0f * c.shine * (full - 0.57f), -3.6f, 2.6f) - 4.0f * c.shine * (1 - bloom) - 0.8f * slur + 1.3f * lipNow - 2.0f * c.subtone + 1.2f * (c.bright - 0.5f) + 0.9f * reedNow * pipeNow) + 1.3f * hz;
         lpk = onePole(open, c.sr);
-        airGain = (c.wind * c.wind * 0.55f + 0.05f * c.subtone) * (1 + 0.6f * slur) + 0.10f * std::sqrt(c.wind) * c.tongue * std::exp(-age / 0.016f);      // and a puff as the tongue lets go
+        const float wind = c.wind * (1 - 0.4f * pipeNow * (1 - reedNow));          // and hiss far less than our other pipes did
+        airGain = (wind * wind * 0.55f + 0.05f * c.subtone) * (1 + 0.6f * slur) + 0.10f * std::sqrt(c.wind) * c.tongue * std::exp(-age / 0.016f);      // and a puff as the tongue lets go
         leakGain = c.leak * c.leak * 0.10f;
     }
     float bloom = 0, slur = 0, jp = 0, ja = 0;
@@ -201,7 +203,7 @@ struct Player {
         const float fc = std::exp2(2.6f * (c.bright - 0.5f) + 0.5f * lipNow - 0.9f * c.subtone + 0.35f * R) * 3000.0f + 3.0f * hz;
         set.lp = onePole(std::min(fc, 0.42f * sr), sr);
         set.loss = lerp(0.86f, 0.985f, c.ring);
-        set.air = (0.55f * c.wind + 0.35f * c.subtone) * lerp(1.0f, 0.42f, P);      // the reed's own air is heard directly in a flared pipe (fill), so it needs less hiss
+        set.air = (0.55f * c.wind * (1 - 0.4f * P * (1 - R)) + 0.35f * c.subtone) * lerp(1.0f, 0.42f, P);      // the reed's own air is heard directly in a flared pipe (fill), so it needs less hiss
         set.mic = c.mic;
         set.fill = 2.0f * P;                                          // a straight pipe has no holes to fill, only the missing even ones it should miss
         set.cut = cut;
@@ -299,8 +301,9 @@ struct Clack {
     void clear() { hit = 0; z1[0] = z1[1] = z2[0] = z2[1] = 0; }
 };
 
+constexpr float kSaxTrim = 10.0f;
 struct Horn {                                             // the body all players share
-    Biquad f[3][2]; float seen[6] = {}, bz[2] = {}, hz_[2] = {}, bk = 0; bool first = true;
+    Biquad f[3][2]; float seen[6] = {}, bz[2] = {}, hz_[2] = {}, bk = 0, trim = 1; bool first = true;
     void clear() { for (auto& p : f) for (auto& b : p) b.clear(); bz[0] = bz[1] = hz_[0] = hz_[1] = 0; first = true; }
     void run(const Ctl& c, float P, float R, float S, float* L, float* Rr, int n)
     {
@@ -312,7 +315,7 @@ struct Horn {                                             // the body all player
             // the voice of each corner: frequency, sharpness, decibels.  Straight single, flared single, straight double, flared double
             static const float form[4][3][3] = {
                 { { 1150, 0.9f, 4.0f }, { 1950, 1.6f, -4.0f }, { 3500, 1.3f, 5.0f } },
-                { { 620, 0.8f, 5.0f }, { 1450, 1.1f, 4.5f }, { 3000, 1.1f, 5.0f } },
+                { { 430, 0.84f, 17.2f }, { 1608, 3.5f, 8.6f }, { 2931, 1.5f, 11.0f } },      // the sax: fitted to recordings (tools/compare.py)
                 { { 520, 1.2f, 6.5f }, { 1250, 1.5f, 6.0f }, { 2600, 1.2f, -3.0f } },
                 { { 1080, 1.7f, 9.0f }, { 2900, 1.8f, 7.5f }, { 4600, 1.5f, 2.0f } } };
             const float w[4] = { (1 - P) * (1 - R), P * (1 - R), (1 - P) * R, P * R };
@@ -321,10 +324,11 @@ struct Horn {                                             // the body all player
             {
                 float hz = 0, q = 0, g = 0;
                 for (int j = 0; j < 4; ++j) { hz += w[j] * std::log(form[j][k][0]); q += w[j] * form[j][k][1]; g += w[j] * form[j][k][2]; }
-                f[k][0].peak(clampf(std::exp(hz) * scale, 60, 0.4f * c.sr), q, g * c.body * 1.9f, c.sr);
+                f[k][0].peak(clampf(std::exp(hz) * scale, 60, 0.4f * c.sr), q, clampf(g * c.body * 1.9f, -22.0f, 22.0f), c.sr);
                 f[k][1].same(f[k][0]);
             }
             bk = onePole(2400.0f * scale, c.sr);
+            trim = dB(-kSaxTrim * w[1] * std::min(1.0f, c.body * 1.9f));                // the sax's peaks are tall: give the level back
             for (int i = 0; i < 6; ++i) seen[i] = key[i];
             first = false;
         }
@@ -336,7 +340,7 @@ struct Horn {                                             // the body all player
                 float v = x[m][i];
                 for (int k = 0; k < 3; ++k) v = f[k][m].run(v);
                 bz[m] += bk * (v - bz[m]); hz_[m] += lk * (v - hz_[m]);
-                x[m][i] = v + bg * (v - bz[m]) + lg * hz_[m];
+                x[m][i] = (v + bg * (v - bz[m]) + lg * hz_[m]) * trim;
             }
     }
 };

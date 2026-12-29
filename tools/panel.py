@@ -5,7 +5,7 @@ column of each parameter, and src/sx_params.h for the engine. tools/make_skin.py
 """
 import json, pathlib
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 UID = "Saxz"
 DESCRIPTION = ("Saxophone, clarinet, oboe and duduk from one pipe. Every note is a modelled reed on a modelled pipe, and a pad turns the pipe from "
                "straight to flared and the reed from single to double, so the four corners are four families of woodwind and everything between "
