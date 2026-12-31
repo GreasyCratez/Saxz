@@ -1,4 +1,4 @@
-# GreasyCratez Saxz 0.3.0
+# GreasyCratez Saxz 0.3.1
 
 ![Saxz](docs/screenshots/saxz.png)
 
@@ -83,6 +83,7 @@ All DSP is our own; no code, tables or samples from anyone else.
 
 ## Changes
 
+- **0.3.1**: factory preset volumes evened out, so this plugin matches the other GreasyCratez instruments. Saved projects keep their volume. Tested on the MPC Key 61 (MPC OS 3.11.0.12).
 - **0.3.0** (2026-12-28):
   - The saxophone corner of the pad is voiced against recordings of alto and tenor saxes: the body's three resonances are fitted to them, the note
     takes about 50 ms to speak instead of 13 to 27, and there is less breath hiss. Sax presets sound different. Measured on a PC; tested on an MPC Key 61.

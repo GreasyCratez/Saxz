@@ -19,6 +19,7 @@
 //
 // Realtime: no allocation, locks, files or logging in process(). Everything is built in the constructor and prepare().
 #include "sx_engine.h"
+#include "gc_levels.h"
 #include "sx_fx.h"
 #include "sx_params.h"
 #include "sx_bank.h"
@@ -48,7 +49,7 @@ class Saxz : public mpc::Plugin {
         i.vendor = "GreasyCratez";
         i.isInstrument = true;
         i.uniqueId = MPC_FOURCC('S', 'a', 'x', 'z');     // == "uid" in plugin.json
-        i.version = 3000;                               // 0.3.0 = X*10000 + Y*1000 + Z*10
+        i.version = 3010;                               // 0.3.1 = X*10000 + Y*1000 + Z*10
         i.numInputs = 0;
         i.numOutputs = 2;
         i.tailSamples = 441000;
@@ -186,7 +187,7 @@ class Saxz : public mpc::Plugin {
         for (const auto& program : factoryBank) {
             std::vector<float> v = seed;
             for (int j = 0; j < program.count; j++) v[program.values[j].id] = program.values[j].value;
-            addProgram(program.name, v);
+            addProgram(program.name, gclev::level(program.name, v));
         }
         band->reset(sr); fx->reset(sr);
         enableMpe();                                                     // after every parameter of our own. Press and Slide have fixed jobs
